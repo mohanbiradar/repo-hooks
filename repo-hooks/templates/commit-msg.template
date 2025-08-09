@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Path to the commit message file
-COMMIT_MSG_FILE=$1
+COMMIT_MSG_FILE="$1"
 
 # Read the commit message
 COMMIT_MSG=$(cat "$COMMIT_MSG_FILE")
@@ -10,7 +10,7 @@ COMMIT_MSG=$(cat "$COMMIT_MSG_FILE")
 JIRA_PATTERN="^[A-Z]+-[0-9]+"
 
 # Path to the file containing valid Jira IDs
-VALID_JIRA_IDS_FILE="valid_jira_ids.txt"
+VALID_JIRA_IDS_FILE="repo-hooks/valid_jira_ids.txt"
 
 # Check if the commit message starts with a valid Jira ID format
 if ! echo "$COMMIT_MSG" | grep -qE "$JIRA_PATTERN"; then

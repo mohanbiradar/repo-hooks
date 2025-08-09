@@ -13,14 +13,16 @@ logger = logging.getLogger(__name__)
 
 # Configuration
 REPO_ROOT = Path.cwd()  # Ensure running from repo root
-VALID_JIRA_IDS_FILE = REPO_ROOT / "valid_jira_ids.txt"
+REPO_HOOKS_DIR = REPO_ROOT / "repo-hooks"
+VALID_JIRA_IDS_FILE = REPO_HOOKS_DIR / "valid_jira_ids.txt"
 COMMIT_MSG_HOOK_PATH = REPO_ROOT / ".git/hooks/commit-msg"
-COMMIT_MSG_TEMPLATE_PATH = REPO_ROOT / "scripts/templates/commit-msg.template"
+COMMIT_MSG_TEMPLATE_PATH = REPO_HOOKS_DIR / "templates/commit-msg.template"
 JIRA_API_URL = "https://your-jira-instance/rest/api/2/issue/{}"  # Update with your Jira URL
 JIRA_API_TOKEN = os.getenv("JIRA_API_TOKEN", "")  # Set in environment or .env file
 
-# Ensure template directory exists
-(REPO_ROOT / "scripts/templates").mkdir(parents=True, exist_ok=True)
+# Ensure repo-hooks and templates directories exist
+REPO_HOOKS_DIR.mkdir(parents=True, exist_ok=True)
+(REPO_HOOKS_DIR / "templates").mkdir(parents=True, exist_ok=True)
 
 # Default Bash commit-msg hook template
 DEFAULT_BASH_HOOK_TEMPLATE = """#!/bin/bash
@@ -87,22 +89,27 @@ def save_jira_ids(jira_ids):
 def validate_jira_id_format(jira_id):
     jira_id = jira_id.strip()  # Remove leading/trailing whitespace
     logger.debug(f"Validating Jira ID: '{jira_id}'")
-    return bool(re.match(r'^[A-Z]+-[0-9]+$', jira_id))
+    if not jira_id:
+        return False, "Jira ID cannot be empty."
+    if not re.match(r'^[A-Z]+-[0-9]+$', jira_id):
+        return False, f"Invalid Jira ID format: '{jira_id}'. Use e.g., PROJECT-123 (uppercase letters, hyphen, numbers)."
+    return True, ""
 
 def validate_jira_id_api(jira_id):
     if not JIRA_API_TOKEN or not JIRA_API_URL.startswith("https://"):
         logger.warning("Jira API not configured. Skipping API validation.")
-        return True
+        return True, ""
     try:
         url = JIRA_API_URL.format(jira_id)
         headers = {"Authorization": f"Bearer {JIRA_API_TOKEN}"}
         response = requests.get(url, headers=headers, timeout=5)
         logger.debug(f"Jira API response for {jira_id}: {response.status_code}")
-        return response.status_code == 200
+        if response.status_code != 200:
+            return False, f"Jira ID {jira_id} does not exist in Jira."
+        return True, ""
     except requests.RequestException as e:
         logger.warning(f"Jira API request failed for {jira_id}: {e}")
-        st.warning(f"Jira API request failed. Skipping API validation.")
-        return True
+        return True, "Jira API request failed. Skipping API validation."
 
 def create_commit_msg_hook(jira_pattern, valid_jira_ids_file, jira_example, extra_code):
     try:
@@ -122,15 +129,13 @@ def create_commit_msg_hook(jira_pattern, valid_jira_ids_file, jira_example, extr
         COMMIT_MSG_HOOK_PATH.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(COMMIT_MSG_TEMPLATE_PATH, COMMIT_MSG_HOOK_PATH)
         
-        # Make executable (Windows may ignore, but needed for Git Bash)
+        # Ensure Unix line endings and executable (Windows may ignore chmod)
+        with COMMIT_MSG_HOOK_PATH.open('r', encoding='utf-8') as f:
+            content = f.read()
+        with COMMIT_MSG_HOOK_PATH.open('w', encoding='utf-8', newline='\n') as f:
+            f.write(content)
         if platform.system() != "Windows":
             os.chmod(COMMIT_MSG_HOOK_PATH, 0o755)
-        else:
-            # Ensure Git Bash can execute the file
-            with open(COMMIT_MSG_HOOK_PATH, 'r', encoding='utf-8') as f:
-                content = f.read()
-            with open(COMMIT_MSG_HOOK_PATH, 'w', encoding='utf-8', newline='\n') as f:
-                f.write(content)  # Ensure Unix line endings
         logger.info(f"Created commit-msg hook at {COMMIT_MSG_HOOK_PATH}")
         return True, "Commit-msg hook created/updated successfully."
     except Exception as e:
@@ -162,20 +167,27 @@ with tab1:
     with col1:
         if st.button("Add Jira ID"):
             logger.debug(f"Attempting to add Jira ID: '{jira_id}'")
-            if not jira_id:
-                st.error("Jira ID cannot be empty.")
-            elif not validate_jira_id_format(jira_id):
-                st.error(f"Invalid Jira ID format: '{jira_id}'. Use e.g., PROJECT-123 (uppercase letters, hyphen, numbers).")
+            valid, message = validate_jira_id_format(jira_id)
+            if not valid:
+                st.error(message)
             else:
                 jira_ids = load_jira_ids()
                 if jira_id in jira_ids:
                     st.error(f"Jira ID {jira_id} already exists.")
-                elif use_jira_api and not validate_jira_id_api(jira_id):
-                    st.error(f"Jira ID {jira_id} does not exist in Jira.")
                 else:
-                    jira_ids.append(jira_id)
-                    save_jira_ids(jira_ids)
-                    st.success(f"Jira ID {jira_id} added.")
+                    if use_jira_api:
+                        api_valid, api_message = validate_jira_id_api(jira_id)
+                        if not api_valid:
+                            st.error(api_message)
+                            logger.error(api_message)
+                        else:
+                            jira_ids.append(jira_id)
+                            save_jira_ids(jira_ids)
+                            st.success(f"Jira ID {jira_id} added.")
+                    else:
+                        jira_ids.append(jira_id)
+                        save_jira_ids(jira_ids)
+                        st.success(f"Jira ID {jira_id} added.")
 
     with col2:
         if st.button("Remove Jira ID"):
@@ -213,7 +225,7 @@ with tab2:
     with st.form("hook_form"):
         jira_pattern = st.text_input("Jira ID Pattern (regex)", value="^[A-Z]+-[0-9]+")
         jira_example = st.text_input("Jira ID Example", value="PROJECT-123")
-        valid_jira_ids_file = st.text_input("Valid Jira IDs File Path", value="valid_jira_ids.txt")
+        valid_jira_ids_file = st.text_input("Valid Jira IDs File Path", value="repo-hooks/valid_jira_ids.txt")
         extra_code = st.text_area("Extra Hook Code (e.g., additional validation)", value="", height=100, help="Optional Bash code to add before the exit statement.")
         submit_button = st.form_submit_button("Create/Update commit-msg Hook")
 
@@ -241,3 +253,16 @@ st.sidebar.markdown("""
 3. Install dependencies:
    ```bash
    pip install streamlit requests""")
+st.sidebar.markdown("""
+4. Set up your **JIRA_API_TOKEN** environment variable (optional for API validation).
+5. Run the app:
+    ```bash 
+    streamlit run repo-hooks/configure_jira_ids.py
+    ```
+6. Open the app in your browser (default: http://localhost:8501).
+7. Follow the instructions to manage Jira IDs and configure the commit-msg hook.
+""")
+st.sidebar.markdown("""
+**Note:** Ensure you run this script from the root of your repository.
+""")    
+# End of Streamlit app
