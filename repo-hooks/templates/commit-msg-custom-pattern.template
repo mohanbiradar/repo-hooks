@@ -1,0 +1,49 @@
+#!/bin/bash
+
+# Path to the commit message file
+COMMIT_MSG_FILE="$1"
+
+# Read the commit message
+COMMIT_MSG=$(cat "$COMMIT_MSG_FILE")
+
+# Define the Jira ID pattern (specific to TEAM project)
+JIRA_PATTERN="^TEAM-[0-9]+"
+
+# Path to the file containing valid Jira IDs
+VALID_JIRA_IDS_FILE="{valid_jira_ids_file}"
+
+# Check if the commit message starts with a valid Jira ID format
+if ! echo "$COMMIT_MSG" | grep -qE "$JIRA_PATTERN"; then
+  echo "Error: Commit message must start with a valid Jira ID (e.g., TEAM-123)."
+  exit 1
+fi
+
+# Extract the Jira ID from the commit message
+JIRA_ID=$(echo "$COMMIT_MSG" | grep -oE "$JIRA_PATTERN" | head -n 1)
+
+# Check if the valid Jira IDs file exists
+if [ ! -f "$VALID_JIRA_IDS_FILE" ]; then
+  echo "Error: Valid Jira IDs file ($VALID_JIRA_IDS_FILE) not found."
+  exit 1
+fi
+
+# Check if the Jira ID is in the valid list
+if ! grep -Fx "$JIRA_ID" "$VALID_JIRA_IDS_FILE" >/dev/null; then
+  echo "Error: Jira ID $JIRA_ID is not in the list of valid Jira IDs."
+  exit 1
+fi
+
+# Validate Jira ID against Jira API (optional)
+# Jira API settings
+JIRA_API_URL="https://your-jira-instance/rest/api/2/issue/"  # Update with your Jira URL
+JIRA_API_TOKEN="$JIRA_API_TOKEN"  # Set via environment variable
+
+if [ -n "$JIRA_API_TOKEN" ]; then
+  HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer $JIRA_API_TOKEN" "$JIRA_API_URL$JIRA_ID")
+  if [ "$HTTP_STATUS" != "200" ]; then
+    echo "Error: Jira ID $JIRA_ID does not exist in Jira."
+    exit 1
+  fi
+fi
+
+exit 0
